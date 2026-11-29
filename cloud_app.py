@@ -1223,6 +1223,14 @@ def _require_web_auth():
         key = os.getenv('DENNI_POV_EXPORT_TOKEN', '')
         if key and hmac.compare_digest(request.headers.get('Authorization', ''), 'Bearer ' + key):
             return None
+        import base64
+        username = os.getenv("DMSDATA_USERNAME", "data")
+        password = os.getenv("DMSDATA_PASSWORD", "")
+        auth = request.headers.get("Authorization", "")
+        if password and request.method in {"GET", "HEAD"}:
+            expected = "Basic " + base64.b64encode((username + ":" + password).encode("utf-8")).decode("ascii")
+            if hmac.compare_digest(auth.encode("utf-8"), expected.encode("ascii")):
+                return None
     if path.startswith("/api/agent/") or path == "/api/sync":
         return None  # Existing agent bearer + identity authorization.
     if path.startswith("/mcp/") or path in {"/api/assistant/run", "/api/assistant/status"}:
@@ -1235,7 +1243,9 @@ def _require_web_auth():
     if (personal_accounts_enabled() and not personal_session_valid(session)):
         session.clear()
     if not app.secret_key or not session.get("denni_pov_authenticated"):
-        if path.startswith(("/api/", "/download/")) or path in {"/dmsdata", "/dmsdata/"}:
+        if path in {"/dmsdata", "/dmsdata/"}:
+            return jsonify({"ok": False, "message": "Přihlášení je vyžadováno."}), 401, {"WWW-Authenticate": 'Basic realm="DENNI POV DMS", charset="UTF-8"', "Cache-Control": "no-store"}
+        if path.startswith(("/api/", "/download/")):
             return jsonify({"ok": False, "message": "Přihlášení je vyžadováno."}), 401
         return redirect(url_for("login"))
     if request.method in {"POST", "PUT", "PATCH", "DELETE"}:

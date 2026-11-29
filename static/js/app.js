@@ -158,7 +158,22 @@ filterNames.ATTENTION='Aktuální k řešení';
 filterNames.OPEN='Aktuální k řešení';
 filterNames.RESOLVED='K dořešení';
 filterNames.MANUAL_OK='Ručně OK';
+function actionGroup(r){
+  if(isManualOk(r))return 'OK';
+  if(isFollowup(r))return 'REVIEW';
+  const raw=String(r.status_raw||r.status||'').toUpperCase();
+  if(raw==='CHYBÍ V UNIQA')return 'INSURE';
+  if(['NEPŘÍTOMNÉ, ALE POJIŠTĚNÉ','PRODANÉ, ALE POJIŠTĚNÉ','DEPOZIT, ALE POJIŠTĚNÉ'].includes(raw))return 'CANCEL';
+  if(['OK','NEPŘÍTOMNÉ, ALE NEPOJIŠTĚNÉ','NEPOJIŠTĚNO, ALE DEPOZIT','PRODANÉ, NEPOJIŠTĚNÉ'].includes(raw))return 'OK';
+  if(raw==='MIMO POV')return 'OUTSIDE';
+  return 'REVIEW';
+}
+const actionLabels={OK:'V pořádku',INSURE:'Pojistit',CANCEL:'Odpojistit',REVIEW:'K prověření',OUTSIDE:'Mimo POV'};
+const actionReasons={'CHYBÍ V UNIQA':'Chybí pojištění','NEPŘÍTOMNÉ, ALE POJIŠTĚNÉ':'Nepřítomné','PRODANÉ, ALE POJIŠTĚNÉ':'Prodáno','DEPOZIT, ALE POJIŠTĚNÉ':'Depozit','NAVÍC V UNIQA':'Nestandardní evidence · UNIQA','NAVÍC V ALLIANZ':'Nestandardní evidence · Allianz','SPZ NESOUHLASÍ':'Nesoulad SPZ','DVOJÍ POJIŠTĚNÍ':'Dvojí pojištění','NELZE OVĚŘIT':'Nelze ověřit','NEPŘÍTOMNÉ, ALE NEPOJIŠTĚNÉ':'Nepřítomné','NEPOJIŠTĚNO, ALE DEPOZIT':'Depozit'};
+function shortReason(r){return actionReasons[String(r.status_raw||r.status||'').toUpperCase()]|| (actionGroup(r)==='REVIEW'?'Nestandardní výsledek':'');}
+for(const [key,label] of Object.entries(actionLabels))filterNames['ACTION_'+key]=label;
 function matches(r){
+  if(activeFilter.startsWith('ACTION_'))return actionGroup(r)===activeFilter.slice(7);
   if(activeFilter==='VŠE')return true;
   if(['INSURED','UNINSURED','UNKNOWN'].includes(activeFilter))return insuranceState(r)===activeFilter;
   if(activeFilter==='ATTENTION')return needsAttention(r);
@@ -220,7 +235,7 @@ function renderRows(){
   const rows=state.results
     .filter(r=>matches(r)&&(!q||Object.values(r).join(' ').toUpperCase().includes(q)||[r.vin,r.spz_tir,r.spz_uniqa].some(v=>String(v||'').replace(/[^A-Z0-9]/gi,'').toUpperCase().includes(q.replace(/[^A-Z0-9]/g,'')))))
     .sort((a,b)=>{
-      const priority=rowPriority(a)-rowPriority(b);
+      const order={INSURE:0,CANCEL:1,REVIEW:2,OK:3,OUTSIDE:4}; const priority=order[actionGroup(a)]-order[actionGroup(b)];
       if(priority!==0)return priority;
       return String(displaySpz(a)||a.vin||'').localeCompare(String(displaySpz(b)||b.vin||''),'cs',{numeric:true,sensitivity:'base'});
     });
@@ -237,7 +252,9 @@ function renderRows(){
     const workflow=workflowLabel(r);
     const workflowClass=isManualOk(r)?'badge-ok':isFollowup(r)?'badge-warning':needsAttention(r)?'badge-missing':'badge-neutral';
     const rowClass=needsAttention(r)?'problem-row':isFollowup(r)?'resolved-unusual-row':isManualOk(r)?'manual-ok-row':'';
-    return `<tr class="${rowClass}" data-index="${index}"><td><button class="vehicle-open" type="button" data-index="${index}" aria-label="Otevřít vozidlo ${esc(displaySpz(r)||r.vin)}">${esc(displaySpz(r)||'Bez SPZ')}</button>${vehicle?`<span class="vehicle-name">${esc(vehicle)}</span>`:''}<span class="vehicle-vin">${esc(r.vin||'—')}</span></td><td><span class="status-badge ${badge}">${esc(resultLabel(r))}</span>${isUnusual(r)?'<span class="note-indicator">'+esc(r.original_detail||r.detail||'Výsledek vyžaduje kontrolu')+'</span>':''}${r.pojistovna?'<span class="note-indicator">Pojišťovna: '+esc(r.pojistovna)+'</span>':''}</td><td><span class="status-badge ${workflowClass}">${esc(workflow)}</span>${r.workflow_status?'<span class="note-indicator">'+esc(workflowCredit(r))+'</span>':''}${r.note?'<span class="note-indicator">Poznámka v detailu</span>':''}</td></tr>`;
+    const group=actionGroup(r);
+    const color={INSURE:'badge-missing',CANCEL:'badge-warning',REVIEW:'badge-warning',OK:'badge-ok',OUTSIDE:'badge-neutral'}[group];
+    return `<tr class="${rowClass}" data-index="${index}"><td><button class="vehicle-open" type="button" data-index="${index}">${esc(displaySpz(r)||r.vin||'Bez identifikátoru')}</button>${vehicle?'<span class="vehicle-name">'+esc(vehicle)+'</span>':''}</td><td><span class="status-badge ${color}">${esc(actionLabels[group])}</span>${shortReason(r)?'<span class="note-indicator">'+esc(shortReason(r))+'</span>':''}</td><td>${isFollowup(r)?'<span class="status-badge badge-warning">K dořešení</span>':isManualOk(r)?'<span class="status-badge badge-ok">Ručně OK</span>':'—'}${r.note?'<span class="note-indicator">Poznámka</span>':''}</td></tr>`;
   }).join('');
   document.querySelectorAll('.vehicle-open').forEach(button=>button.addEventListener('click',event=>{event.stopPropagation();showDetail(state.results[Number(button.dataset.index)]);}));
   document.querySelectorAll('#rows tr[data-index]').forEach(tr=>tr.addEventListener('click',()=>showDetail(state.results[Number(tr.dataset.index)])));
@@ -490,9 +507,30 @@ function render(){
     :(sessionCheckStarted&&state.error&&state.results.length
       ?'Kontrola selhala · zobrazen poslední platný stav: '+(state.last_successful_at||'čas neuveden')
       :(sessionCheckStarted&&state.finished_at?'Dokončeno: '+state.finished_at:'Připraveno'));
+  renderActionDashboard();
   renderRows();renderChanges();
 }
 
+function renderActionDashboard(){
+  let panel=$('actionDashboard');
+  if(!panel){
+    panel=document.createElement('section');panel.id='actionDashboard';
+    panel.className='metric-grid';panel.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:12px;margin:12px 0';
+    $('progressPanel').before(panel);
+  }
+  const available=sessionCheckStarted&&!state.running&&!state.error&&!!state.finished_at&&!state.freshness?.stale&&!Object.values(state.sources||{}).some(s=>s?.state==='error');
+  panel.hidden=!available;panel.style.display=available?'grid':'none';
+  if(!available)return;
+  const rows=state.results||[];
+  const colors={OK:'#16834b',INSURE:'#d43838',CANCEL:'#bd7517',REVIEW:'#64748b'};
+  panel.innerHTML=['OK','INSURE','CANCEL','REVIEW'].map(g=>{
+    const n=rows.filter(r=>actionGroup(r)===g).length;
+    return '<button type="button" class="metric-card" data-action-group="'+g+'" style="border-top:3px solid '+colors[g]+'"><span class="metric-label">'+actionLabels[g]+'</span><strong style="color:'+colors[g]+'">'+n+'</strong></button>';
+  }).join('');
+  panel.querySelectorAll('button').forEach(b=>b.onclick=()=>setFilter('ACTION_'+b.dataset.actionGroup));
+  const counts=$('overallCounts');if(counts)counts.hidden=true;
+  const hint=document.querySelector('#dataSection .table-hint');if(hint)hint.textContent='Kliknutím na vozidlo otevřete podrobnosti a poznámky.';
+}
 async function refresh(){try{
   const r=await fetch('/api/state',{cache:'no-store'});
   if(!r.ok)throw new Error('Načtení selhalo');

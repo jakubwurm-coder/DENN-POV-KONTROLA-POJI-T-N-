@@ -38,7 +38,11 @@ def _parse_accounts(raw: str) -> dict[str, str]:
 
 
 def _accounts() -> dict[str, str]:
-    return _parse_accounts(os.getenv("DENNI_POV_WEB_USERS", ""))
+    accounts = dict(_parse_accounts(os.getenv("DENNI_POV_WEB_USERS", "")))
+    extra = _parse_accounts(os.getenv("DENNI_POV_WEB_USERS_EXTRA", ""))
+    for email, password_hash in extra.items():
+        accounts.setdefault(email, password_hash)
+    return accounts
 
 
 def session_fingerprint(email: str) -> str:

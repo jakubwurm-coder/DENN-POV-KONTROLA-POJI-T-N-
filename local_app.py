@@ -96,6 +96,7 @@ def _format_date(value) -> str:
 def _serialize_result(result) -> dict[str, Any]:
     return {
         "oid": getattr(result, "oid", None),
+        "cislo_vozidla": getattr(result, "cislo_vozidla", "") or "",
         "status_raw": getattr(result, "status", "") or "",
         "pov_active": bool(getattr(result, "pov_active", False)),
         "status": _display_status(result),
@@ -493,6 +494,7 @@ def _run_check_worker() -> None:
             if source_vehicle is not None:
                 result.znacka = getattr(source_vehicle, "znacka", "") or ""
                 result.model = getattr(source_vehicle, "model", "") or ""
+                result.cislo_vozidla = (getattr(source_vehicle, "technical", None) or {}).get("CisloVozidla", "")
 
         # Export uchovává každý OID i neutrální výsledky. Web ukazuje aktuální kartu VIN.
         audit["results"] = [_serialize_result(r) for r in results]

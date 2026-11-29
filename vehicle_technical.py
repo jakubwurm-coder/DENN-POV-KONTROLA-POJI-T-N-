@@ -5,6 +5,7 @@ import re
 
 # Only explicit scalar columns. Never interpret a numeric dictionary/FK as text.
 SQL_FIELDS = {
+    "CisloVozidla": (("CisloVozidla",), False),
     "Palivo": (("PalivoNazev", "Palivo"), False),
     "MotorZdvihObjem": (("ZdvihovyObjem", "ObjemMotoru", "MotorZdvihObjem"), True),
     "MotorMaxVykon": (("VykonKw", "VykonMotoru", "Vykon", "MotorMaxVykon"), True),

@@ -253,43 +253,54 @@ def _send_result_email(snapshot: dict[str, Any]) -> bool:
         return False
 
     summary = email_snapshot.get("summary") or {}
-    missing = int(summary.get("missing") or 0)
-    absent_insured = int(summary.get("absent_insured") or 0)
-    sold_uniqa = int(summary.get("sold_uniqa") or 0)
-    extra_uniqa = int(summary.get("extra_uniqa") or 0)
-    spz_mismatch = int(summary.get("spz_mismatch") or 0)
-    unverified = int(summary.get("unverified") or 0)
-    problems = 0
-    for row in email_snapshot.get("results") or []:
-        raw = str(row.get("status_raw") or "").upper()
-        workflow = str(row.get("workflow_status") or "").upper()
-        resolved = is_handled(row)
-        problems += raw in ISSUE_STATUSES and not resolved
+    groups = {"POJISTIT": [], "ODPOJISTIT": [], "K PROVĚŘENÍ": []}
+    reasons = {
+        "CHYBÍ V UNIQA": ("POJISTIT", "Chybí pojištění"),
+        "NEPŘÍTOMNÉ, ALE POJIŠTĚNÉ": ("ODPOJISTIT", "Nepřítomné"),
+        "PRODANÉ, ALE POJIŠTĚNÉ": ("ODPOJISTIT", "Prodáno"),
+        "DEPOZIT, ALE POJIŠTĚNÉ": ("ODPOJISTIT", "Depozit"),
+        "NAVÍC V UNIQA": ("K PROVĚŘENÍ", "Navíc v UNIQA"),
+        "NAVÍC V ALLIANZ": ("K PROVĚŘENÍ", "Navíc v Allianz"),
+        "DVOJÍ POJIŠTĚNÍ": ("K PROVĚŘENÍ", "Dvojí pojištění"),
+        "SPZ NESOUHLASÍ": ("K PROVĚŘENÍ", "Nesoulad SPZ"),
+        "NELZE OVĚŘIT": ("K PROVĚŘENÍ", "Nelze ověřit"),
+    }
+    rows = email_snapshot.get("results") or []
+    for row in rows:
+        raw = str(row.get("status_raw") or "").strip().upper()
+        if raw not in ISSUE_STATUSES or is_handled(row):
+            continue
+        group, reason = reasons.get(raw, ("K PROVĚŘENÍ", "Nestandardní výsledek"))
+        spz = str(row.get("spz_tir") or row.get("spz_uniqa") or "").strip()
+        number = str(row.get("cislo_vozidla") or "").strip()
+        identifier = spz or str(row.get("vin") or "").strip() or "Bez identifikátoru"
+        if number:
+            identifier += " | " + number
+        vehicle = str(row.get("vozidlo") or "").strip()
+        groups[group].append(" – ".join(part for part in (identifier, vehicle, reason if group != "POJISTIT" else "") if part))
+
+    problems = sum(len(items) for items in groups.values())
     if not problems:
         print("Kontrola bez otevřených případů – e-mail se neodesílá.")
         return False
-    active = int(summary.get("active") or 0)
-    ok_total = int(summary.get("ok_total") or 0)
-    subject = f"DENNÍ POV: VYŽADUJE KONTROLU ({problems})"
 
+    subject = (
+        f"DENNÍ POV | Pojistit: {len(groups['POJISTIT'])} | "
+        f"Odpojistit: {len(groups['ODPOJISTIT'])} | Prověřit: {len(groups['K PROVĚŘENÍ'])}"
+    )
     lines = [
         "DENNÍ POV – výsledek kontroly",
+        str(email_snapshot.get("finished_at") or snapshot.get("finished_at") or datetime.now().strftime("%d.%m.%Y %H:%M:%S")),
         "",
-        f"Kontrola dokončena: {email_snapshot.get('finished_at') or snapshot.get('finished_at') or datetime.now().strftime('%d.%m.%Y %H:%M:%S')}",
-        f"Aktivní vozidla ke kontrole: {active}",
-        f"Pojištěno správně: {ok_total}",
-        f"Nepřítomné · nepojištěno: {int(summary.get('absent_uninsured') or 0)}",
-        f"Chybí pojištění: {missing}",
-        f"Pojištění navíc: {absent_insured + sold_uniqa + extra_uniqa}",
-        "",
+        f"Aktivní vozidla: {int(summary.get('active') or 0)}",
+        f"Správně pojištěno: {int(summary.get('ok_total') or 0)}",
+        f"Pojistit: {len(groups['POJISTIT'])} | Odpojistit: {len(groups['ODPOJISTIT'])} | Prověřit: {len(groups['K PROVĚŘENÍ'])}",
     ]
-    lines.append("Nové případy k ručnímu rozhodnutí:")
-    for row in email_snapshot.get("results") or []:
-        finding = str(row.get("status_raw") or "").upper()
-        if finding in ISSUE_STATUSES and not is_handled(row):
-            lines.append(f"VIN: {row.get('vin') or '-'} | SPZ: {row.get('spz_tir') or row.get('spz_uniqa') or '-'} | Nález: {finding} | Aktuální automatický výsledek: {row.get('status_raw') or '-'}")
-    lines.append("")
-    lines.append(f"Web: {CLOUD_URL}")
+    for group, items in groups.items():
+        if items:
+            lines.extend(["", f"{group} ({len(items)})"])
+            lines.extend(sorted(items))
+    lines.extend(["", f"Detail a řešení: {CLOUD_URL}"])
 
     msg = EmailMessage()
     msg["Subject"] = subject
